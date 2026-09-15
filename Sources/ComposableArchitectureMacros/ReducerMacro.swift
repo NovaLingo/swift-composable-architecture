@@ -305,12 +305,13 @@ extension ReducerMacro: MemberMacro {
             }
           )
         }
+        let onMainActor = declaration.attributes.contains { $0.trimmedDescription == "@MainActor" }
         decls.append(
           """
           @CasePathable
           @dynamicMemberLookup
           @ObservableState
-          \(access)enum State: ComposableArchitecture.CaseReducerState\
+          \(access)enum State: \(raw: onMainActor ? "@MainActor " : "")ComposableArchitecture.CaseReducerState\
           \(raw: conformances.isEmpty ? "" : ", \(conformances.joined(separator: ", "))") {
           \(access)typealias StateReducer = \(enumDecl.name.trimmed)
           \(raw: stateCaseDecls.map(\.description).joined(separator: "\n"))

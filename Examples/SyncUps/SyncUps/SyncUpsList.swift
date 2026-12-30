@@ -1,29 +1,19 @@
 import ComposableArchitecture
 import SwiftUI
+import Tagged
 
 @Reducer
 struct SyncUpsList {
-  @Reducer
-  enum Destination {
-    case add(SyncUpForm)
-    case alert(AlertState<Alert>)
-
-    @CasePathable
-    enum Alert {
-      case confirmLoadMockData
-    }
-  }
-
   @ObservableState
   struct State: Equatable {
-    @Presents var destination: Destination.State?
+    @Presents var addSyncUp: SyncUpForm.State?
     @Shared(.syncUps) var syncUps
   }
 
   enum Action {
+    case addSyncUp(PresentationAction<SyncUpForm.Action>)
     case addSyncUpButtonTapped
     case confirmAddSyncUpButtonTapped
-    case destination(PresentationAction<Destination.Action>)
     case dismissAddSyncUpButtonTapped
     case onDelete(IndexSet)
   }
@@ -33,16 +23,17 @@ struct SyncUpsList {
   var body: some ReducerOf<Self> {
     Reduce { state, action in
       switch action {
+      case .addSyncUp:
+        return .none
+
       case .addSyncUpButtonTapped:
-        state.destination = .add(
-          SyncUpForm.State(
-            syncUp: SyncUp(id: SyncUp.ID(uuid()))
-          )
+        state.addSyncUp = SyncUpForm.State(
+          syncUp: SyncUp(id: SyncUp.ID(uuid()))
         )
         return .none
 
       case .confirmAddSyncUpButtonTapped:
-        guard case .some(.add(let editState)) = state.destination
+        guard let editState = state.addSyncUp
         else { return .none }
         var syncUp = editState.syncUp
         syncUp.attendees.removeAll { attendee in
@@ -55,14 +46,11 @@ struct SyncUpsList {
           )
         }
         state.$syncUps.withLock { _ = $0.append(syncUp) }
-        state.destination = nil
-        return .none
-
-      case .destination:
+        state.addSyncUp = nil
         return .none
 
       case .dismissAddSyncUpButtonTapped:
-        state.destination = nil
+        state.addSyncUp = nil
         return .none
 
       case .onDelete(let indexSet):
@@ -70,11 +58,11 @@ struct SyncUpsList {
         return .none
       }
     }
-    .ifLet(\.$destination, action: \.destination)
+    .ifLet(\.$addSyncUp, action: \.addSyncUp) {
+      SyncUpForm()
+    }
   }
 }
-extension SyncUpsList.Destination.State: Equatable {}
-
 struct SyncUpsListView: View {
   @Bindable var store: StoreOf<SyncUpsList>
 
@@ -98,9 +86,7 @@ struct SyncUpsListView: View {
       }
     }
     .navigationTitle("Daily Sync-ups")
-    .sheet(
-      item: $store.scope(\.destination?.add, action: \.destination.add)
-    ) { addSyncUpStore in
+    .sheet(item: $store.scope(\.$addSyncUp, action: \.addSyncUp)) { addSyncUpStore in
       NavigationStack {
         SyncUpFormView(store: addSyncUpStore)
           .navigationTitle("New sync-up")

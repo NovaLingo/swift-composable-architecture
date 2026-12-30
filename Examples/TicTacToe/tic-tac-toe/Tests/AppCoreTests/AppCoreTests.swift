@@ -9,7 +9,7 @@ import TwoFactorCore
 @MainActor
 struct AppCoreTests {
   @Test
-  func integration() async {
+  func integration() async throws {
     let store = TestStore(initialState: TicTacToe.State.login(Login.State())) {
       TicTacToe.body
     } withDependencies: {
@@ -18,31 +18,31 @@ struct AppCoreTests {
       }
     }
 
-    await store.send(\.login.view.binding.email, "blob@pointfree.co") {
-      $0.modify(\.login) { $0.email = "blob@pointfree.co" }
+    try await store.send(.login(.view(.binding(.set(\.email, "blob@pointfree.co"))))) {
+      try $0.modify(\.login) { $0.email = "blob@pointfree.co" }
     }
-    await store.send(\.login.view.binding.password, "bl0bbl0b") {
-      $0.modify(\.login) {
+    try await store.send(.login(.view(.binding(.set(\.password, "bl0bbl0b"))))) {
+      try $0.modify(\.login) {
         $0.password = "bl0bbl0b"
         $0.isFormValid = true
       }
     }
-    await store.send(\.login.view.loginButtonTapped) {
-      $0.modify(\.login) { $0.isLoginRequestInFlight = true }
+    try await store.send(.login(.view(.loginButtonTapped))) {
+      try $0.modify(\.login) { $0.isLoginRequestInFlight = true }
     }
     await store.receive(\.login.loginResponse.success) {
       $0 = .newGame(NewGame.State())
     }
-    await store.send(\.newGame.binding.oPlayerName, "Blob Sr.") {
-      $0.modify(\.newGame) { $0.oPlayerName = "Blob Sr." }
+    try await store.send(.newGame(.binding(.set(\.oPlayerName, "Blob Sr.")))) {
+      try $0.modify(\.newGame) { $0.oPlayerName = "Blob Sr." }
     }
-    await store.send(\.newGame.logoutButtonTapped) {
+    await store.send(.newGame(.logoutButtonTapped)) {
       $0 = .login(Login.State())
     }
   }
 
   @Test
-  func twoFactor() async {
+  func twoFactor() async throws {
     let store = TestStore(initialState: TicTacToe.State.login(Login.State())) {
       TicTacToe.body
     } withDependencies: {
@@ -54,36 +54,36 @@ struct AppCoreTests {
       }
     }
 
-    await store.send(\.login.view.binding.email, "blob@pointfree.co") {
-      $0.modify(\.login) { $0.email = "blob@pointfree.co" }
+    try await store.send(.login(.view(.binding(.set(\.email, "blob@pointfree.co"))))) {
+      try $0.modify(\.login) { $0.email = "blob@pointfree.co" }
     }
 
-    await store.send(\.login.view.binding.password, "bl0bbl0b") {
-      $0.modify(\.login) {
+    try await store.send(.login(.view(.binding(.set(\.password, "bl0bbl0b"))))) {
+      try $0.modify(\.login) {
         $0.password = "bl0bbl0b"
         $0.isFormValid = true
       }
     }
 
-    await store.send(\.login.view.loginButtonTapped) {
-      $0.modify(\.login) { $0.isLoginRequestInFlight = true }
+    try await store.send(.login(.view(.loginButtonTapped))) {
+      try $0.modify(\.login) { $0.isLoginRequestInFlight = true }
     }
-    await store.receive(\.login.loginResponse.success) {
-      $0.modify(\.login) {
+    try await store.receive(\.login.loginResponse.success) {
+      try $0.modify(\.login) {
         $0.isLoginRequestInFlight = false
         $0.twoFactor = TwoFactor.State(token: "deadbeef")
       }
     }
 
-    await store.send(\.login.twoFactor.view.binding.code, "1234") {
-      $0.modify(\.login) {
+    try await store.send(.login(.twoFactor(.presented(.view(.binding(.set(\.code, "1234"))))))) {
+      try $0.modify(\.login) {
         $0.twoFactor?.code = "1234"
         $0.twoFactor?.isFormValid = true
       }
     }
 
-    await store.send(\.login.twoFactor.view.submitButtonTapped) {
-      $0.modify(\.login) {
+    try await store.send(.login(.twoFactor(.presented(.view(.submitButtonTapped))))) {
+      try $0.modify(\.login) {
         $0.twoFactor?.isTwoFactorRequestInFlight = true
       }
     }

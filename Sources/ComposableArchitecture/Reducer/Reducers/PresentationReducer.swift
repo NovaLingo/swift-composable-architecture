@@ -241,13 +241,37 @@ public enum PresentationAction<Action> {
   indirect case presented(Action)
 }
 
-extension PresentationAction: CasePathable {
+extension PresentationAction: CasePathable, CasePathIterable {
   public static var allCasePaths: AllCasePaths {
     AllCasePaths()
   }
 
   @dynamicMemberLookup
-  public struct AllCasePaths {
+  public struct AllCasePaths: CasePathReflectable, Sendable, Sequence {
+    public static var _allCaseKeyPaths: [PartialCaseKeyPath<PresentationAction<Action>>] {
+      [\.dismiss, \.presented]
+    }
+
+    public static func _case(for root: PresentationAction<Action>) -> PartialCaseKeyPath<
+      PresentationAction<Action>
+    > {
+      switch root {
+      case .dismiss: return \.dismiss
+      case .presented: return \.presented
+      }
+    }
+
+    public subscript(root: PresentationAction) -> PartialCaseKeyPath<PresentationAction> {
+      switch root {
+      case .dismiss: return \.dismiss
+      case .presented: return \.presented
+      }
+    }
+
+    public func makeIterator() -> IndexingIterator<[PartialCaseKeyPath<PresentationAction>]> {
+      Self._allCaseKeyPaths.makeIterator()
+    }
+
     public var dismiss: AnyCasePath<PresentationAction, Void> {
       AnyCasePath(
         embed: { .dismiss },

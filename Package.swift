@@ -33,11 +33,28 @@ let package = Package(
         from compiling. Temporarily enable this trait to perform these specific migrations.
         """
     ),
+    .trait(
+      name: "RethrowingTestStore",
+      description: """
+        Rethrow errors thrown from 'TestStore' assertion closures, rather than reporting them as \
+        test failures. This matches the behavior of Composable Architecture 2.0.
+        """
+    ),
   ],
   dependencies: [
     .package(url: "https://github.com/apple/swift-collections", from: "1.1.0"),
     .package(url: "https://github.com/pointfreeco/combine-schedulers", from: "1.0.2"),
-    .package(url: "https://github.com/pointfreeco/swift-case-paths", from: "1.5.4"),
+    .package(
+      url: "https://github.com/pointfreeco/swift-case-paths",
+      from: "1.11.0",
+      traits: [
+        .defaults,
+        .trait(
+          name: "CasePaths2Deprecations",
+          condition: .when(traits: ["ComposableArchitecture2Deprecations"])
+        ),
+      ]
+    ),
     .package(url: "https://github.com/pointfreeco/swift-clocks", from: "1.0.4"),
     .package(url: "https://github.com/pointfreeco/swift-concurrency-extras", from: "1.2.0"),
     .package(url: "https://github.com/pointfreeco/swift-custom-dump", from: "1.3.2"),

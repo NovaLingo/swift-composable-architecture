@@ -152,7 +152,7 @@ struct VoiceMemosView: View {
             RecordingMemoView(store: store)
           } else {
             RecordButton(permission: store.audioRecorderPermission) {
-              store.send(.recordButtonTapped, animation: .spring())
+              withAnimation(.spring()) { _ = store.send(.recordButtonTapped) }
             } settingsAction: {
               store.send(.openSettingsButtonTapped)
             }
@@ -162,7 +162,7 @@ struct VoiceMemosView: View {
         .frame(maxWidth: .infinity)
         .background(Color.init(white: 0.95))
       }
-      .alert($store.scope(\.alert, action: \.alert))
+      .alert($store.scope(\.$alert, action: \.alert))
       .navigationTitle("Voice memos")
     }
   }

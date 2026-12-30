@@ -260,6 +260,10 @@ extension Store {
       "Use '@ObservableState', instead. See the following migration guide for more information: https://swiftpackageindex.com/pointfreeco/swift-composable-architecture/main/documentation/composablearchitecture/migratingto1.7#Using-ObservableState"
   )
   public func withState<R>(_ body: (_ state: State) -> R) -> R {
+    _withState(body)
+  }
+
+  package func _withState<R>(_ body: (_ state: State) -> R) -> R {
     #if DEBUG
       _PerceptionLocals.$skipPerceptionChecking.withValue(true) {
         body(self.currentState)
@@ -1334,7 +1338,7 @@ public struct _CaseLetMismatchView<State, Action>: View {
         Warning: A "CaseLet" at "\(self.fileID):\(self.line)" was encountered when state was set \
         to another case:
 
-            \(debugCaseOutput(self.store.wrappedValue.withState { $0 }))
+            \(debugCaseOutput(self.store.wrappedValue._withState { $0 }))
 
         This usually happens when there is a mismatch between the case being switched on and the \
         "CaseLet" view being rendered.
@@ -2482,7 +2486,12 @@ private final class NavigationLinkCore<
 }
 
 extension Store {
-  @available(*, deprecated, message: "Use 'observe' and 'if let store.scope', instead.")
+  @available(
+    *,
+    deprecated,
+    message:
+      "Use 'observe { if let store = store.scope(...) }' and distinguish the optional presence from child state mutations. 'observe' re-fires on every child mutation while 'ifLet(then:else:)' only fires on nil/non-nil transitions; avoid recreating views/controllers inside the 'observe' body or gate on the optional's identity."
+  )
   public func ifLet<Wrapped>(
     then unwrap: @escaping (_ store: Store<Wrapped, Action>) -> Void,
     else: @escaping () -> Void = {}
@@ -2701,7 +2710,7 @@ extension BindingViewStore {
     return BindingViewState(
       binding: ViewStore(self.store, observe: { $0[keyPath: keyPath].wrappedValue })
         .binding(
-          send: { value in
+          send: { [weak store] value in
             #if DEBUG
               let debugger = BindableActionViewStoreDebugger(
                 value: value,
@@ -2743,9 +2752,18 @@ extension ViewStore where ViewAction: BindableAction, ViewAction.State == ViewSt
     let keyPath = keyPath.unsafeSendable()
     return self.binding(
       get: { $0[keyPath: keyPath].wrappedValue },
-      send: { value in
+      send: { [weak self] value in
         #if DEBUG
-          let bindingState = self.state[keyPath: keyPath]
+          guard let bindingState = self?.state[keyPath: keyPath]
+          else {
+            return .binding(
+              .init(
+                keyPath: keyPath,
+                set: { $0[keyPath: keyPath].wrappedValue = value },
+                value: value
+              )
+            )
+          }
           let debugger = BindableActionViewStoreDebugger(
             value: value,
             bindableActionType: ViewAction.self,
@@ -3371,32 +3389,34 @@ extension StackState {
 }
 
 extension TestStore {
-  @_disfavoredOverload
-  @available(
-    *,
-    deprecated,
-    message:
-      "Use the version of this operator with case key paths, instead. See the following migration guide for more information: https://swiftpackageindex.com/pointfreeco/swift-composable-architecture/main/documentation/composablearchitecture/migratingto1.4#Using-case-key-paths"
-  )
-  public func receive<Value>(
-    _ actionCase: AnyCasePath<Action, Value>,
-    timeout duration: Duration? = nil,
-    assert updateStateToExpectedResult: ((_ state: inout State) throws -> Void)? = nil,
-    fileID: StaticString = #fileID,
-    file filePath: StaticString = #filePath,
-    line: UInt = #line,
-    column: UInt = #column
-  ) async {
-    await self._receive(
-      actionCase,
-      timeout: duration,
-      assert: updateStateToExpectedResult,
-      fileID: fileID,
-      file: filePath,
-      line: line,
-      column: column
+  #if !RethrowingTestStore
+    @_disfavoredOverload
+    @available(
+      *,
+      deprecated,
+      message:
+        "Use the version of this operator with case key paths, instead. See the following migration guide for more information: https://swiftpackageindex.com/pointfreeco/swift-composable-architecture/main/documentation/composablearchitecture/migratingto1.4#Using-case-key-paths"
     )
-  }
+    public func receive<Value>(
+      _ actionCase: AnyCasePath<Action, Value>,
+      timeout duration: Duration? = nil,
+      assert updateStateToExpectedResult: ((_ state: inout State) throws -> Void)? = nil,
+      fileID: StaticString = #fileID,
+      file filePath: StaticString = #filePath,
+      line: UInt = #line,
+      column: UInt = #column
+    ) async {
+      await self._receive(
+        actionCase,
+        timeout: duration,
+        assert: updateStateToExpectedResult,
+        fileID: fileID,
+        file: filePath,
+        line: line,
+        column: column
+      )
+    }
+  #endif
 
   @available(*, deprecated)
   func _bindings<ViewAction: BindableAction>(
@@ -3498,12 +3518,18 @@ public enum TaskResult<Success: Sendable>: Sendable {
   }
 }
 
-extension TaskResult: CasePathable {
+extension TaskResult: CasePathable, CasePathIterable {
   public static var allCasePaths: AllCasePaths {
     AllCasePaths()
   }
 
-  public struct AllCasePaths {
+  public struct AllCasePaths: CasePathReflectable, Sendable, Sequence {
+    public static func _case(for root: TaskResult) -> PartialCaseKeyPath<TaskResult> {
+      switch root {
+      case .success: return \.success
+      case .failure: return \.failure
+      }
+    }
     public var success: AnyCasePath<TaskResult, Success> {
       AnyCasePath(
         embed: { .success($0) },
@@ -3513,7 +3539,6 @@ extension TaskResult: CasePathable {
         }
       )
     }
-
     public var failure: AnyCasePath<TaskResult, any Error> {
       AnyCasePath(
         embed: { .failure($0) },
@@ -3522,6 +3547,12 @@ extension TaskResult: CasePathable {
           return value
         }
       )
+    }
+    public static var _allCaseKeyPaths: [PartialCaseKeyPath<TaskResult<Success>>] {
+      [\.success, \.failure]
+    }
+    public func makeIterator() -> IndexingIterator<[PartialCaseKeyPath<TaskResult<Success>>]> {
+      Self._allCaseKeyPaths.makeIterator()
     }
   }
 }
@@ -3644,139 +3675,149 @@ extension TestStore {
     )
   }
 
-  @available(
-    *,
-    deprecated,
-    message: "Use the overload that takes a 'Duration' timeout, instead."
-  )
-  @_disfavoredOverload
-  public func receive(
-    _ expectedAction: Action,
-    timeout nanoseconds: UInt64,
-    assert updateStateToExpectedResult: ((_ state: inout State) throws -> Void)? = nil,
-    fileID: StaticString = #fileID,
-    file filePath: StaticString = #filePath,
-    line: UInt = #line,
-    column: UInt = #column
-  ) async
-  where Action: Equatable {
-    await self.receive(
-      expectedAction,
-      timeout: Duration(nanoseconds: nanoseconds),
-      assert: updateStateToExpectedResult,
-      fileID: fileID,
-      file: filePath,
-      line: line,
-      column: column
+  #if !RethrowingTestStore
+    @available(
+      *,
+      deprecated,
+      message: "Use the overload that takes a 'Duration' timeout, instead."
     )
-  }
+    @_disfavoredOverload
+    public func receive(
+      _ expectedAction: Action,
+      timeout nanoseconds: UInt64,
+      assert updateStateToExpectedResult: ((_ state: inout State) throws -> Void)? = nil,
+      fileID: StaticString = #fileID,
+      file filePath: StaticString = #filePath,
+      line: UInt = #line,
+      column: UInt = #column
+    ) async
+    where Action: Equatable {
+      await self.receive(
+        expectedAction,
+        timeout: Duration(nanoseconds: nanoseconds),
+        assert: updateStateToExpectedResult,
+        fileID: fileID,
+        file: filePath,
+        line: line,
+        column: column
+      )
+    }
+  #endif
 
-  @available(
-    *,
-    deprecated,
-    message: "Use the overload that takes a 'Duration' timeout, instead."
-  )
-  @_disfavoredOverload
-  public func receive(
-    _ isMatching: (_ action: Action) -> Bool,
-    timeout nanoseconds: UInt64,
-    assert updateStateToExpectedResult: ((_ state: inout State) throws -> Void)? = nil,
-    fileID: StaticString = #fileID,
-    file filePath: StaticString = #filePath,
-    line: UInt = #line,
-    column: UInt = #column
-  ) async {
-    await self.receive(
-      isMatching,
-      timeout: Duration(nanoseconds: nanoseconds),
-      assert: updateStateToExpectedResult,
-      fileID: fileID,
-      file: filePath,
-      line: line,
-      column: column
+  #if !RethrowingTestStore
+    @available(
+      *,
+      deprecated,
+      message: "Use the overload that takes a 'Duration' timeout, instead."
     )
-  }
+    @_disfavoredOverload
+    public func receive(
+      _ isMatching: (_ action: Action) -> Bool,
+      timeout nanoseconds: UInt64,
+      assert updateStateToExpectedResult: ((_ state: inout State) throws -> Void)? = nil,
+      fileID: StaticString = #fileID,
+      file filePath: StaticString = #filePath,
+      line: UInt = #line,
+      column: UInt = #column
+    ) async {
+      await self.receive(
+        isMatching,
+        timeout: Duration(nanoseconds: nanoseconds),
+        assert: updateStateToExpectedResult,
+        fileID: fileID,
+        file: filePath,
+        line: line,
+        column: column
+      )
+    }
+  #endif
 
-  @available(
-    *,
-    deprecated,
-    message: "Use the overload that takes a 'Duration' timeout, instead."
-  )
-  @_disfavoredOverload
-  public func receive<Value>(
-    _ actionCase: CaseKeyPath<Action, Value>,
-    timeout nanoseconds: UInt64,
-    assert updateStateToExpectedResult: ((_ state: inout State) throws -> Void)? = nil,
-    fileID: StaticString = #fileID,
-    file filePath: StaticString = #filePath,
-    line: UInt = #line,
-    column: UInt = #column
-  ) async {
-    await self._receive(
-      AnyCasePath(actionCase),
-      timeout: Duration(nanoseconds: nanoseconds),
-      assert: updateStateToExpectedResult,
-      fileID: fileID,
-      file: filePath,
-      line: line,
-      column: column
+  #if !RethrowingTestStore
+    @available(
+      *,
+      deprecated,
+      message: "Use the overload that takes a 'Duration' timeout, instead."
     )
-  }
+    @_disfavoredOverload
+    public func receive<Value>(
+      _ actionCase: CaseKeyPath<Action, Value>,
+      timeout nanoseconds: UInt64,
+      assert updateStateToExpectedResult: ((_ state: inout State) throws -> Void)? = nil,
+      fileID: StaticString = #fileID,
+      file filePath: StaticString = #filePath,
+      line: UInt = #line,
+      column: UInt = #column
+    ) async {
+      await self._receive(
+        AnyCasePath(actionCase),
+        timeout: Duration(nanoseconds: nanoseconds),
+        assert: updateStateToExpectedResult,
+        fileID: fileID,
+        file: filePath,
+        line: line,
+        column: column
+      )
+    }
+  #endif
 
-  @available(
-    *,
-    deprecated,
-    message: "Use the overload that takes a 'Duration' timeout, instead."
-  )
-  @_disfavoredOverload
-  public func receive<Value: Equatable>(
-    _ actionCase: CaseKeyPath<Action, Value>,
-    _ value: Value,
-    timeout nanoseconds: UInt64,
-    assert updateStateToExpectedResult: ((_ state: inout State) throws -> Void)? = nil,
-    fileID: StaticString = #fileID,
-    file filePath: StaticString = #filePath,
-    line: UInt = #line,
-    column: UInt = #column
-  ) async
-  where Action: CasePathable {
-    await self.receive(
-      actionCase,
-      value,
-      timeout: Duration(nanoseconds: nanoseconds),
-      assert: updateStateToExpectedResult,
-      fileID: fileID,
-      file: filePath,
-      line: line,
-      column: column
+  #if !RethrowingTestStore
+    @available(
+      *,
+      deprecated,
+      message: "Use the overload that takes a 'Duration' timeout, instead."
     )
-  }
+    @_disfavoredOverload
+    public func receive<Value: Equatable>(
+      _ actionCase: CaseKeyPath<Action, Value>,
+      _ value: Value,
+      timeout nanoseconds: UInt64,
+      assert updateStateToExpectedResult: ((_ state: inout State) throws -> Void)? = nil,
+      fileID: StaticString = #fileID,
+      file filePath: StaticString = #filePath,
+      line: UInt = #line,
+      column: UInt = #column
+    ) async
+    where Action: CasePathable {
+      await self.receive(
+        actionCase,
+        value,
+        timeout: Duration(nanoseconds: nanoseconds),
+        assert: updateStateToExpectedResult,
+        fileID: fileID,
+        file: filePath,
+        line: line,
+        column: column
+      )
+    }
+  #endif
 
-  @available(
-    *,
-    deprecated,
-    message: "Use the overload that takes a 'Duration' timeout, instead."
-  )
-  @_disfavoredOverload
-  public func receive<Value>(
-    _ actionCase: AnyCasePath<Action, Value>,
-    timeout nanoseconds: UInt64,
-    assert updateStateToExpectedResult: ((_ state: inout State) throws -> Void)? = nil,
-    fileID: StaticString = #fileID,
-    file filePath: StaticString = #filePath,
-    line: UInt = #line,
-    column: UInt = #column
-  ) async {
-    await self._receive(
-      actionCase,
-      timeout: Duration(nanoseconds: nanoseconds),
-      assert: updateStateToExpectedResult,
-      fileID: fileID,
-      file: filePath,
-      line: line,
-      column: column
+  #if !RethrowingTestStore
+    @available(
+      *,
+      deprecated,
+      message: "Use the overload that takes a 'Duration' timeout, instead."
     )
-  }
+    @_disfavoredOverload
+    public func receive<Value>(
+      _ actionCase: AnyCasePath<Action, Value>,
+      timeout nanoseconds: UInt64,
+      assert updateStateToExpectedResult: ((_ state: inout State) throws -> Void)? = nil,
+      fileID: StaticString = #fileID,
+      file filePath: StaticString = #filePath,
+      line: UInt = #line,
+      column: UInt = #column
+    ) async {
+      await self._receive(
+        actionCase,
+        timeout: Duration(nanoseconds: nanoseconds),
+        assert: updateStateToExpectedResult,
+        fileID: fileID,
+        file: filePath,
+        line: line,
+        column: column
+      )
+    }
+  #endif
 }
 
 extension TestStoreTask {

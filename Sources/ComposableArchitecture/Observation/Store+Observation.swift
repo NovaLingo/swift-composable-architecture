@@ -1,3 +1,4 @@
+@_spi(Reflection) import CasePaths
 import SwiftUI
 
 #if canImport(Observation)
@@ -15,7 +16,7 @@ extension PresentationState: _ScopableState {
     keyPath.appending(path: \.wrappedValue)
   }
   public var _scopeID: AnyHashable? {
-    wrappedValue.flatMap(_identifiableID)
+    wrappedValue._scopeID
   }
 }
 
@@ -50,6 +51,42 @@ extension Store: Hashable {
 extension Store: Identifiable {}
 
 extension Store where State: ObservableState {
+  #if ComposableArchitecture2DeprecationOverloads
+    public func scope<ChildState, ChildAction>(
+      _ stateKeyPath: WritableKeyPath<State, ChildState?>,
+      action actionKeyPath: CaseKeyPath<Action, ChildAction>,
+      fileID: StaticString = #fileID,
+      filePath: StaticString = #filePath,
+      line: UInt = #line,
+      column: UInt = #column
+    ) -> Store<ChildState, ChildAction>? {
+      if !core.canStoreCacheChildren {
+        reportIssue(
+          uncachedStoreWarning(self),
+          fileID: fileID,
+          filePath: filePath,
+          line: line,
+          column: column
+        )
+      }
+      let id = id(state: stateKeyPath, action: actionKeyPath)
+      guard let childState = state[keyPath: stateKeyPath]
+      else {
+        children[id] = nil  // TODO: Eager?
+        return nil
+      }
+      func open(_ core: some Core<State, Action>) -> any Core<ChildState, ChildAction> {
+        IfLetCore(
+          base: core,
+          cachedState: childState,
+          stateKeyPath: stateKeyPath,
+          actionKeyPath: actionKeyPath
+        )
+      }
+      return scope(id: id, childCore: open(core))
+    }
+  #endif
+
   /// Scopes the store to optional child state and actions.
   ///
   /// If your feature holds onto a child feature as an optional:
@@ -91,7 +128,33 @@ extension Store where State: ObservableState {
   ///   - line: The source `#line` associated with the scoping.
   ///   - column: The source `#column` associated with the scoping.
   /// - Returns: An optional store of non-optional child state and actions.
+  #if ComposableArchitecture2DeprecationOverloads && ComposableArchitecture2Deprecations
+    @available(*, deprecated, message: "Scope using a writable key path, instead")
+  #elseif ComposableArchitecture2DeprecationOverloads
+    @available(iOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+    @available(macOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+    @available(tvOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+    @available(watchOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+  #endif
   public func scope<ChildState, ChildAction>(
+    _ stateKeyPath: KeyPath<State, ChildState?>,
+    action actionKeyPath: CaseKeyPath<Action, ChildAction>,
+    fileID: StaticString = #fileID,
+    filePath: StaticString = #filePath,
+    line: UInt = #line,
+    column: UInt = #column
+  ) -> Store<ChildState, ChildAction>? {
+    _scope(
+      stateKeyPath,
+      action: actionKeyPath,
+      fileID: fileID,
+      filePath: filePath,
+      line: line,
+      column: column
+    )
+  }
+
+  public func _scope<ChildState, ChildAction>(
     _ stateKeyPath: KeyPath<State, ChildState?>,
     action actionKeyPath: CaseKeyPath<Action, ChildAction>,
     fileID: StaticString = #fileID,
@@ -153,6 +216,30 @@ extension Store where State: ObservableState {
 }
 
 extension Binding {
+  #if ComposableArchitecture2DeprecationOverloads
+    @preconcurrency @MainActor
+    public func scope<State: ObservableState, Action, Container: _ScopableState, ChildAction>(
+      _ state: WritableKeyPath<State, Container>,
+      action: CaseKeyPath<Action, PresentationAction<ChildAction>>,
+      fileID: StaticString = #fileID,
+      filePath: StaticString = #filePath,
+      line: UInt = #line,
+      column: UInt = #column
+    ) -> Binding<Store<Container.Unwrapped, ChildAction>?>
+    where Value == Store<State, Action> {
+      self[
+        id: wrappedValue.currentState[keyPath: state]._scopeID,
+        state: Container._scopeKeyPath(state),
+        action: action,
+        isInViewBody: _isInPerceptionTracking,
+        fileID: _HashableStaticString(rawValue: fileID),
+        filePath: _HashableStaticString(rawValue: filePath),
+        line: line,
+        column: column
+      ]
+    }
+  #endif
+
   /// Scopes the binding of a store to a binding of an optional presentation store.
   ///
   /// Use this operator to derive a binding that can be handed to SwiftUI's various navigation
@@ -203,6 +290,14 @@ extension Binding {
   ///   - line: The line.
   ///   - column: The column.
   /// - Returns: A binding of an optional child store.
+  #if ComposableArchitecture2DeprecationOverloads && ComposableArchitecture2Deprecations
+    @available(*, deprecated, message: "Scope using a writable key path, instead")
+  #elseif ComposableArchitecture2DeprecationOverloads
+    @available(iOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+    @available(macOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+    @available(tvOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+    @available(watchOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+  #endif
   @preconcurrency @MainActor
   public func scope<State: ObservableState, Action, Container: _ScopableState, ChildAction>(
     _ state: KeyPath<State, Container>,
@@ -257,6 +352,43 @@ extension Binding {
 }
 
 extension ObservedObject.Wrapper {
+  #if ComposableArchitecture2DeprecationOverloads
+    @preconcurrency @MainActor
+    public func scope<State: ObservableState, Action, Container: _ScopableState, ChildAction>(
+      _ state: WritableKeyPath<State, Container>,
+      action: CaseKeyPath<Action, PresentationAction<ChildAction>>,
+      fileID: StaticString = #fileID,
+      filePath: StaticString = #filePath,
+      line: UInt = #line,
+      column: UInt = #column
+    ) -> Binding<Store<Container.Unwrapped, ChildAction>?>
+    where ObjectType == Store<State, Action> {
+      let scopedState = Container._scopeKeyPath(state)
+      let id = self[dynamicMember: \._currentState].wrappedValue[keyPath: state]._scopeID
+      return self[
+        dynamicMember:
+          \.[
+            id: id,
+            state: scopedState,
+            action: action,
+            isInViewBody: _isInPerceptionTracking,
+            fileID: _HashableStaticString(rawValue: fileID),
+            filePath: _HashableStaticString(rawValue: filePath),
+            line: line,
+            column: column
+          ]
+      ]
+    }
+  #endif
+
+  #if ComposableArchitecture2DeprecationOverloads && ComposableArchitecture2Deprecations
+    @available(*, deprecated, message: "Scope using a writable key path, instead")
+  #elseif ComposableArchitecture2DeprecationOverloads
+    @available(iOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+    @available(macOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+    @available(tvOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+    @available(watchOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+  #endif
   @preconcurrency @MainActor
   public func scope<State: ObservableState, Action, Container: _ScopableState, ChildAction>(
     _ state: KeyPath<State, Container>,
@@ -410,7 +542,60 @@ extension SwiftUI.Bindable {
         column: column
       ]
     }
+
+    @available(
+      *,
+      deprecated,
+      message: """
+        Use '$store.scope(\\.$destination, action: \\.destination)' (and optional trailing dot syntax '.sheet') instead. For alert or confirmation cases, additional work is needed. See the migration guide for more details: https://swiftpackageindex.com/pointfreeco/swift-composable-architecture/1.25.5/documentation/composablearchitecture/migratingto1.25#Enum-scopes
+        """
+    )
+    @preconcurrency @MainActor
+    public func scope<State: ObservableState, Action, Container: _ScopableState, ChildAction>(
+      _ state: KeyPath<State, Container>,
+      action: CaseKeyPath<Action, PresentationAction<ChildAction>>,
+      fileID: StaticString = #fileID,
+      filePath: StaticString = #filePath,
+      line: UInt = #line,
+      column: UInt = #column
+    ) -> Binding<Store<Container.Unwrapped, ChildAction>?>
+    where Value == Store<State, Action> {
+      self[
+        id: wrappedValue.currentState[keyPath: state]._scopeID,
+        state: Container._scopeKeyPath(state),
+        action: action,
+        isInViewBody: _isInPerceptionTracking,
+        fileID: _HashableStaticString(rawValue: fileID),
+        filePath: _HashableStaticString(rawValue: filePath),
+        line: line,
+        column: column
+      ]
+    }
   #else
+    #if ComposableArchitecture2DeprecationOverloads
+      @preconcurrency @MainActor
+      public func scope<State: ObservableState, Action, Container: _ScopableState, ChildAction>(
+        _ state: WritableKeyPath<State, Container>,
+        action: CaseKeyPath<Action, PresentationAction<ChildAction>>,
+        fileID: StaticString = #fileID,
+        filePath: StaticString = #filePath,
+        line: UInt = #line,
+        column: UInt = #column
+      ) -> Binding<Store<Container.Unwrapped, ChildAction>?>
+      where Value == Store<State, Action> {
+        self[
+          id: wrappedValue.currentState[keyPath: state]._scopeID,
+          state: Container._scopeKeyPath(state),
+          action: action,
+          isInViewBody: _isInPerceptionTracking,
+          fileID: _HashableStaticString(rawValue: fileID),
+          filePath: _HashableStaticString(rawValue: filePath),
+          line: line,
+          column: column
+        ]
+      }
+    #endif
+
     /// Scopes the binding of a store to a binding of an optional presentation store.
     ///
     /// Use this operator to derive a binding that can be handed to SwiftUI's various navigation
@@ -461,6 +646,14 @@ extension SwiftUI.Bindable {
     ///   - line: The line.
     ///   - column: The column.
     /// - Returns: A binding of an optional child store.
+    #if ComposableArchitecture2DeprecationOverloads && ComposableArchitecture2Deprecations
+      @available(*, deprecated, message: "Scope using a writable key path, instead")
+    #elseif ComposableArchitecture2DeprecationOverloads
+      @available(iOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+      @available(macOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+      @available(tvOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+      @available(watchOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+    #endif
     @preconcurrency @MainActor
     public func scope<State: ObservableState, Action, Container: _ScopableState, ChildAction>(
       _ state: KeyPath<State, Container>,
@@ -602,6 +795,29 @@ extension Perception.Bindable {
       ]
     }
   #else
+    #if ComposableArchitecture2DeprecationOverloads
+      public func scope<State: ObservableState, Action, Container: _ScopableState, ChildAction>(
+        _ state: WritableKeyPath<State, Container>,
+        action: CaseKeyPath<Action, PresentationAction<ChildAction>>,
+        fileID: StaticString = #fileID,
+        filePath: StaticString = #filePath,
+        line: UInt = #line,
+        column: UInt = #column
+      ) -> Binding<Store<Container.Unwrapped, ChildAction>?>
+      where Value == Store<State, Action> {
+        self[
+          id: wrappedValue.currentState[keyPath: state]._scopeID,
+          state: Container._scopeKeyPath(state),
+          action: action,
+          isInViewBody: _isInPerceptionTracking,
+          fileID: _HashableStaticString(rawValue: fileID),
+          filePath: _HashableStaticString(rawValue: filePath),
+          line: line,
+          column: column
+        ]
+      }
+    #endif
+
     /// Scopes the binding of a store to a binding of an optional presentation store.
     ///
     /// Use this operator to derive a binding that can be handed to SwiftUI's various navigation
@@ -652,6 +868,14 @@ extension Perception.Bindable {
     ///   - line: The line.
     ///   - column: The column.
     /// - Returns: A binding of an optional child store.
+    #if ComposableArchitecture2DeprecationOverloads && ComposableArchitecture2Deprecations
+      @available(*, deprecated, message: "Scope using a writable key path, instead")
+    #elseif ComposableArchitecture2DeprecationOverloads
+      @available(iOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+      @available(macOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+      @available(tvOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+      @available(watchOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+    #endif
     public func scope<State: ObservableState, Action, Container: _ScopableState, ChildAction>(
       _ state: KeyPath<State, Container>,
       action: CaseKeyPath<Action, PresentationAction<ChildAction>>,
@@ -808,6 +1032,45 @@ extension UIBindable {
       ]
     }
   #else
+    #if ComposableArchitecture2DeprecationOverloads
+      @preconcurrency @MainActor
+      public func scope<State: ObservableState, Action, Container: _ScopableState, ChildAction>(
+        _ state: WritableKeyPath<State, Container>,
+        action: CaseKeyPath<Action, PresentationAction<ChildAction>>,
+        fileID: StaticString = #fileID,
+        filePath: StaticString = #filePath,
+        line: UInt = #line,
+        column: UInt = #column
+      ) -> UIBinding<Store<Container.Unwrapped, ChildAction>?>
+      where Value == Store<State, Action> {
+        #if DEBUG && canImport(SwiftUI)
+          let id = _PerceptionLocals.$skipPerceptionChecking.withValue(true) {
+            wrappedValue.currentState[keyPath: state]._scopeID
+          }
+        #else
+          let id = wrappedValue.currentState[keyPath: state]._scopeID
+        #endif
+        return self[
+          id: id,
+          state: Container._scopeKeyPath(state),
+          action: action,
+          isInViewBody: true,
+          fileID: _HashableStaticString(rawValue: fileID),
+          filePath: _HashableStaticString(rawValue: filePath),
+          line: line,
+          column: column
+        ]
+      }
+    #endif
+
+    #if ComposableArchitecture2DeprecationOverloads && ComposableArchitecture2Deprecations
+      @available(*, deprecated, message: "Scope using a writable key path, instead")
+    #elseif ComposableArchitecture2DeprecationOverloads
+      @available(iOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+      @available(macOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+      @available(tvOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+      @available(watchOS, deprecated: 9999, message: "Scope using a writable key path, instead")
+    #endif
     @preconcurrency @MainActor
     public func scope<State: ObservableState, Action, Container: _ScopableState, ChildAction>(
       _ state: KeyPath<State, Container>,
@@ -892,7 +1155,7 @@ extension Store where State: ObservableState {
       #if DEBUG && !os(visionOS)
         _PerceptionLocals.$isInPerceptionTracking.withValue(isInViewBody) {
           self.scope(
-            state: state,
+            state,
             action: action.appending(path: \.presented),
             fileID: fileID.rawValue,
             filePath: filePath.rawValue,
@@ -902,7 +1165,7 @@ extension Store where State: ObservableState {
         }
       #else
         self.scope(
-          state: state,
+          state,
           action: action.appending(path: \.presented),
           fileID: fileID.rawValue,
           filePath: filePath.rawValue,
@@ -913,8 +1176,8 @@ extension Store where State: ObservableState {
     }
     set {
       if newValue == nil,
-        let childState = self.state[keyPath: state],
-        id == _identifiableID(childState),
+        self.state[keyPath: state] != nil,
+        id == self.state[keyPath: state]._scopeID,
         !self.core.isInvalid
       {
         self.send(action(.dismiss))
@@ -1003,6 +1266,6 @@ extension Optional: _ScopableState {
     keyPath
   }
   public var _scopeID: AnyHashable? {
-    flatMap(_identifiableID)
+    flatMap { _identifiableID($0) ?? EnumMetadata.project($0).flatMap(_identifiableID) }
   }
 }

@@ -270,7 +270,7 @@ private struct TopicsStep: View {
       }
     }
     .navigationTitle("Topics")
-    .alert($store.scope(\.alert, action: \.alert))
+    .alert($store.scope(\.$alert, action: \.alert))
     .toolbar {
       ToolbarItem {
         if store.isEditingFromSummary {
@@ -292,10 +292,18 @@ private struct TopicsStep: View {
 private struct SummaryFeature {
   @Reducer
   enum Destination {
-    case alert(AlertState<Never>)
+    @ReducerCaseIgnored case alert(AlertState<Never>)
     case basics(BasicsFeature)
     case personalInfo(PersonalInfoFeature)
     case topics(TopicsFeature)
+
+    @CasePathable
+    enum Action {
+      case alert(Never)
+      case basics(BasicsFeature.Action)
+      case personalInfo(PersonalInfoFeature.Action)
+      case topics(TopicsFeature.Action)
+    }
   }
   @ObservableState
   struct State {

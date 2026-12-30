@@ -254,24 +254,13 @@ extension ReducerMacro: MemberMacro {
     if let enumDecl = declaration.as(EnumDeclSyntax.self) {
       var enumCaseElements = [ReducerCase](members: enumDecl.memberBlock.members)
       if hasAction {
-        let existingActionCases: [String: EnumCaseElementSyntax] = {
-          guard
-            let actionEnum = enumDecl.memberBlock.members.lazy
-              .compactMap({ $0.decl.as(EnumDeclSyntax.self) })
-              .first(where: { $0.name.text == "Action" })
-          else { return [:] }
-          var cases: [String: EnumCaseElementSyntax] = [:]
-          for member in actionEnum.memberBlock.members {
-            if let caseDecl = member.decl.as(EnumCaseDeclSyntax.self) {
-              for element in caseDecl.elements {
-                cases[element.name.text] = element
-              }
-            }
-          }
-          return cases
-        }()
-        if !existingActionCases.isEmpty {
-          enumCaseElements = enumCaseElements.resolvingExplicitActions(existingActionCases)
+        let actionEnum = enumDecl.memberBlock.members.lazy
+          .compactMap { $0.decl.as(EnumDeclSyntax.self) }
+          .first { $0.name.text == "Action" }
+        if let actionEnum {
+          enumCaseElements = enumCaseElements.resolvingExplicitActions(
+            [ReducerCase](members: actionEnum.memberBlock.members)
+          )
         }
       }
       var stateCaseDecls: [String] = []
@@ -280,6 +269,8 @@ extension ReducerMacro: MemberMacro {
       var storeCases: [String] = []
       var storeScopes: [String] = []
       var storeCasePathProperties: [String] = []
+      var storeCaseKeyPathReflections: [String] = []
+      var storeCaseKeyPathAppends: [String] = []
 
       for enumCaseElement in enumCaseElements {
         stateCaseDecls.append(enumCaseElement.stateCaseDecl)
@@ -290,7 +281,21 @@ extension ReducerMacro: MemberMacro {
         storeCases.append(enumCaseElement.storeCase)
         storeScopes.append(enumCaseElement.storeScope)
         storeCasePathProperties.append(enumCaseElement.storeCasePathProperty(access: access))
+        storeCaseKeyPathReflections.append(
+          enumCaseElement.storeCaseKeyPathStatement {
+            """
+            if case .\($0) = self {
+            return \\.\($0)
+            }
+            """
+          }
+        )
+        storeCaseKeyPathAppends.append(
+          enumCaseElement.storeCaseKeyPathStatement { "allCaseKeyPaths.append(\\.\($0))" }
+        )
       }
+      storeCaseKeyPathReflections.removeAll(where: \.isEmpty)
+      storeCaseKeyPathAppends.removeAll(where: \.isEmpty)
       if !hasState {
         var conformances: [String] = []
         if case .argumentList(let arguments) = node.arguments,
@@ -371,6 +376,25 @@ extension ReducerMacro: MemberMacro {
         )
       }
       if !typeNames.contains("CaseScope") {
+        let caseBody = (storeCaseKeyPathReflections + ["return \\.never"]).joined(separator: "\n")
+        let allCaseKeyPathsBody =
+          storeCaseKeyPathAppends.isEmpty
+          ? "[]"
+          : """
+          var allCaseKeyPaths: [CasePaths.PartialCaseKeyPath<CaseScope>] = []
+          \(storeCaseKeyPathAppends.joined(separator: "\n"))
+          return allCaseKeyPaths
+          """
+        var caseKeyPathsDeprecation = ""
+        #if ComposableArchitecture2Deprecations
+          if enumCaseElements.contains(where: \.hasDeprecatedCasePath) {
+            caseKeyPathsDeprecation = """
+              @available(*, deprecated, message: "Mark alert and dialog cases '@ReducerCaseIgnored' \
+              and declare their actions in an explicit 'Action' enum")
+
+              """
+          }
+        #endif
         decls.append(
           """
           @dynamicMemberLookup
@@ -380,6 +404,12 @@ extension ReducerMacro: MemberMacro {
           \(raw: storeCasePathProperties.joined(separator: "\n"))
           }
           \(access)static var allCasePaths: AllCasePaths { AllCasePaths() }
+          \(raw: caseKeyPathsDeprecation)\(access)var `case`: CasePaths.PartialCaseKeyPath<CaseScope> {
+          \(raw: caseBody)
+          }
+          \(raw: caseKeyPathsDeprecation)\(access)static var _allCaseKeyPaths: [CasePaths.PartialCaseKeyPath<CaseScope>] {
+          \(raw: allCaseKeyPathsBody)
+          }
           }
           """
         )
@@ -458,22 +488,52 @@ private enum ReducerCase {
     let cases: [ReducerCase]
   }
 
+  private static var ephemeralCasePathDeprecation: String {
+    #if ComposableArchitecture2Deprecations
+      return """
+        @available(*, deprecated, message: "Mark this case '@ReducerCaseIgnored' and declare its action in an explicit 'Action' enum to scope to a store. See the migration guide for more details: https://swiftpackageindex.com/pointfreeco/swift-composable-architecture/main/documentation/composablearchitecture/migratingto1.25#Enum-scopes")
+        """
+    #else
+      return ["iOS", "macOS", "tvOS", "watchOS"]
+        .map {
+          """
+          @available(\($0), deprecated: 9999, message: "Mark this case '@ReducerCaseIgnored' and declare its action in an explicit 'Action' enum to scope to a store. See the migration guide for more details: https://swiftpackageindex.com/pointfreeco/swift-composable-architecture/main/documentation/composablearchitecture/migratingto1.25#Enum-scopes")
+          """
+        }
+        .joined(separator: "\n")
+    #endif
+  }
+
   private static func renderedIfConfig(
     _ configs: [IfConfig],
     transform: (ReducerCase) -> String?
   ) -> String? {
-    let configs = configs.compactMap { config -> String? in
+    var clauses: [String] = []
+    var prunedConditions: [String] = []
+    for config in configs {
       let cases = config.cases.compactMap(transform).filter {
         !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       }
-      guard !cases.isEmpty else { return nil }
-      return """
-        \(config.poundKeyword.text) \(config.condition?.trimmedDescription ?? "")
+      var poundKeyword = config.poundKeyword.text
+      var condition = config.condition?.trimmedDescription
+      guard !cases.isEmpty else {
+        if let condition { prunedConditions.append("!(\(condition))") }
+        continue
+      }
+      if !prunedConditions.isEmpty {
+        poundKeyword = clauses.isEmpty ? "#if" : "#elseif"
+        condition = (prunedConditions + (condition.map { ["(\($0))"] } ?? []))
+          .joined(separator: " && ")
+      }
+      clauses.append(
+        """
+        \(poundKeyword) \(condition ?? "")
         \(cases.joined(separator: "\n"))
         """
+      )
     }
-    guard !configs.isEmpty else { return nil }
-    return configs.joined(separator: "\n") + "#endif\n"
+    guard !clauses.isEmpty else { return nil }
+    return clauses.joined(separator: "\n") + "#endif\n"
   }
 
   var stateCaseDecl: String {
@@ -576,7 +636,7 @@ private enum ReducerCase {
       {
         let stateType = parameter.type
         return """
-          var \(name): CasePaths.AnyCasePath<CaseScope, ComposableArchitecture.Store<\(stateType.trimmed), \(explicitActionType.trimmed)>> {
+          \(accessPrefix)var \(name): CasePaths.AnyCasePath<CaseScope, ComposableArchitecture.Store<\(stateType.trimmed), \(explicitActionType.trimmed)>> {
           CasePaths.AnyCasePath(
           embed: CaseScope.\(name),
           extract: { guard case let .\(name)(v0) = $0 else { return nil }; return v0 }
@@ -588,7 +648,7 @@ private enum ReducerCase {
         let parameter = parameterClause.parameters.first
       {
         return """
-          \(accessPrefix)var \(name): CasePaths.AnyCasePath<CaseScope, \(parameter.type.trimmed)> {
+          \(attribute == .ephemeral ? Self.ephemeralCasePathDeprecation + "\n" : "")\(accessPrefix)var \(name): CasePaths.AnyCasePath<CaseScope, \(parameter.type.trimmed)> {
           CasePaths.AnyCasePath(
           embed: CaseScope.\(name),
           extract: { guard case let .\(name)(v0) = $0 else { return nil }; return v0 }
@@ -609,6 +669,25 @@ private enum ReducerCase {
       }
     case .ifConfig(let configs):
       return Self.renderedIfConfig(configs) { $0.storeCasePathProperty(access: access) } ?? ""
+    }
+  }
+
+  var hasDeprecatedCasePath: Bool {
+    switch self {
+    case .element(_, let attribute, let explicitActionType):
+      return attribute == .ephemeral && explicitActionType == nil
+    case .ifConfig(let configs):
+      return configs.contains { $0.cases.contains(where: \.hasDeprecatedCasePath) }
+    }
+  }
+
+  func storeCaseKeyPathStatement(_ statement: (_ name: String) -> String) -> String {
+    switch self {
+    case .element(let element, _, _):
+      guard element.parameterClause.map({ $0.parameters.count == 1 }) ?? true else { return "" }
+      return statement(element.name.text)
+    case .ifConfig(let configs):
+      return Self.renderedIfConfig(configs) { $0.storeCaseKeyPathStatement(statement) } ?? ""
     }
   }
 
@@ -653,12 +732,12 @@ private enum ReducerCase {
       {
         return """
           case .\(name):
-          return .\(name)(store.scope(\\.\(name), action: \\.\(name))!)
+          return .\(name)(store._scope(\\.\(name), action: \\.\(name))!)
           """
       } else if explicitActionType != nil {
         return """
           case .\(name):
-          return .\(name)(store.scope(\\.\(name), action: \\.\(name))!)
+          return .\(name)(store._scope(\\.\(name), action: \\.\(name))!)
           """
       } else if let parameters = element.parameterClause?.parameters {
         let bindingNames = (0..<parameters.count).map { "v\($0)" }.joined(separator: ", ")
@@ -707,39 +786,48 @@ extension [ReducerCase] {
     }
   }
 
+  // NB: An action is only visible to a case in the same '#if' clause, or in a clause nested in it.
   fileprivate func resolvingExplicitActions(
-    _ actionCases: [String: EnumCaseElementSyntax]
+    _ actionCases: [ReducerCase],
+    outer: [String: EnumCaseElementSyntax] = [:]
   ) -> [ReducerCase] {
-    self.map { $0.resolvingExplicitActions(actionCases) }
-  }
-}
-
-extension ReducerCase {
-  fileprivate func resolvingExplicitActions(
-    _ actionCases: [String: EnumCaseElementSyntax]
-  ) -> ReducerCase {
-    switch self {
-    case .element(let element, .ignored, _):
-      if let actionElement = actionCases[element.name.text],
-        let actionParams = actionElement.parameterClause?.parameters,
-        actionParams.count == 1,
-        let actionType = actionParams.first?.type,
-        element.parameterClause?.parameters.count == 1
-      {
+    var visible = outer
+    for case .element(let element, _, _) in actionCases {
+      visible[element.name.text] = element
+    }
+    return self.map { reducerCase in
+      switch reducerCase {
+      case .element(let element, .ignored, _):
+        guard
+          let actionParameters = visible[element.name.text]?.parameterClause?.parameters,
+          actionParameters.count == 1,
+          let actionType = actionParameters.first?.type,
+          element.parameterClause?.parameters.count == 1
+        else { return reducerCase }
         return .element(element, attribute: .ignored, explicitActionType: actionType)
+      case .element:
+        return reducerCase
+      case .ifConfig(let configs):
+        return .ifConfig(
+          configs.indices.map { index in
+            let conditions = configs[...index].map { $0.condition?.trimmedDescription }
+            let matchingActionCases = actionCases.flatMap { actionCase -> [ReducerCase] in
+              guard
+                case .ifConfig(let actionConfigs) = actionCase,
+                actionConfigs.indices.contains(index),
+                actionConfigs[...index].map({ $0.condition?.trimmedDescription }) == conditions
+              else { return [] }
+              return actionConfigs[index].cases
+            }
+            return ReducerCase.IfConfig(
+              poundKeyword: configs[index].poundKeyword,
+              condition: configs[index].condition,
+              cases: configs[index].cases
+                .resolvingExplicitActions(matchingActionCases, outer: visible)
+            )
+          }
+        )
       }
-      return self
-    case .ifConfig(let configs):
-      return .ifConfig(
-        configs.map {
-          IfConfig(
-            poundKeyword: $0.poundKeyword,
-            condition: $0.condition,
-            cases: $0.cases.map { $0.resolvingExplicitActions(actionCases) }
-          )
-        })
-    default:
-      return self
     }
   }
 }
